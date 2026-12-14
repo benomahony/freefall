@@ -1,9 +1,10 @@
 import os
-import sys
 from typing import Annotated
 
 import typer
 from pydantic_ai import UsageLimits
+
+from freefall.local_server import DEFAULT_LOCAL_MODEL, DEFAULT_LOCAL_URL
 
 freefall_cli = typer.Typer(no_args_is_help=True, help="Drive your Mac with a fully on-device model.")
 
@@ -12,18 +13,18 @@ DEFAULT_REQUEST_LIMIT = 40
 
 @freefall_cli.command()
 def serve(
-    model: Annotated[str, typer.Option(help="MLX model repo to serve.")] = "mlx-community/Qwen3-8B-4bit",
-    port: Annotated[int, typer.Option(help="Port for the OpenAI compatible endpoint.")] = 8080,
+    model: Annotated[str, typer.Option(help="Model for Splash to serve; it fetches the matching DFlash draft itself.")] = DEFAULT_LOCAL_MODEL,
+    port: Annotated[int, typer.Option(help="Port for the OpenAI compatible endpoint.")] = 8000,
 ) -> None:
-    """Start mlx_lm.server in the foreground so model load errors are visible before any agent run depends on it."""
-    os.execvp(sys.executable, [sys.executable, "-m", "mlx_lm.server", "--model", model, "--port", str(port)])
+    """Start Splash in the foreground so model load errors are visible before any agent run depends on it."""
+    os.execvp("splash", ["splash", "serve", "--model", model, "--port", str(port)])
 
 
 @freefall_cli.command()
 def run(
     task: Annotated[str, typer.Argument(help="What you want done, in plain words.")],
-    model: Annotated[str, typer.Option(help="Model name the server is serving.")] = "mlx-community/Qwen3-8B-4bit",
-    base_url: Annotated[str, typer.Option(help="OpenAI compatible endpoint of the local server.")] = "http://127.0.0.1:8080/v1",
+    model: Annotated[str, typer.Option(help="Model name the server is serving.")] = DEFAULT_LOCAL_MODEL,
+    base_url: Annotated[str, typer.Option(help="OpenAI compatible endpoint of the local server.")] = DEFAULT_LOCAL_URL,
     request_limit: Annotated[int, typer.Option(help="Ceiling on model calls so a confused local model cannot loop forever.")] = DEFAULT_REQUEST_LIMIT,
 ) -> None:
     """Run one typed task against the frontmost app and print what was done."""

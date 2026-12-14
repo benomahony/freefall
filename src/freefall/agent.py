@@ -14,9 +14,8 @@ from freefall.ax import (
     take_screen_snapshot,
 )
 from freefall.keys import press_key_combo, type_unicode_text
+from freefall.local_server import DEFAULT_LOCAL_MODEL, DEFAULT_LOCAL_URL
 
-DEFAULT_MLX_MODEL = "mlx-community/Qwen3-8B-4bit"
-DEFAULT_MLX_URL = "http://127.0.0.1:8080/v1"
 UI_SETTLE_SECONDS = 0.4
 
 FREEFALL_INSTRUCTIONS = """\
@@ -48,8 +47,8 @@ class DesktopSession:
         return self.snapshot.elements[index]
 
 
-def build_freefall_agent(model_name: str = DEFAULT_MLX_MODEL, base_url: str = DEFAULT_MLX_URL) -> Agent[DesktopSession, str]:
-    """Targets mlx_lm.server through the OpenAI compatible provider so the whole loop stays on device and the model can be swapped by name alone."""
+def build_freefall_agent(model_name: str = DEFAULT_LOCAL_MODEL, base_url: str = DEFAULT_LOCAL_URL) -> Agent[DesktopSession, str]:
+    """Targets Splash through the OpenAI compatible provider so the whole loop stays on device, and its prefix cache absorbs the history that every agent turn resends."""
     model = OpenAIChatModel(model_name, provider=OpenAIProvider(base_url=base_url, api_key="local"))
     freefall_agent = Agent(model, deps_type=DesktopSession, output_type=str, instructions=FREEFALL_INSTRUCTIONS)
 

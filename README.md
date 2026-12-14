@@ -2,7 +2,7 @@
 
 A local take on OpenAI's Skydive. You type what you want and a model running on your Mac does it.
 
-Nothing leaves the machine. The model runs under MLX. The agent reads the macOS accessibility tree instead of screenshots, so it presses controls by name, never moves your cursor, and fits in a small model's context.
+Nothing leaves the machine. The model runs under [Splash](https://github.com/incoai/splash), whose speculative decoding and prefix cache keep each agent step quick. The agent reads the macOS accessibility tree instead of screenshots, so it presses controls by name, never moves your cursor, and fits in a small model's context.
 
 ## Setup
 
@@ -10,6 +10,7 @@ Nothing leaves the machine. The model runs under MLX. The agent reads the macOS 
 git clone https://github.com/benomahony/freefall
 cd freefall
 uv sync
+brew install incoai/tap/splash
 ```
 
 Grant Accessibility to your terminal in System Settings, Privacy and Security.
@@ -34,7 +35,7 @@ See exactly what the model sees for any app. Switch to it within three seconds.
 uv run freefall look
 ```
 
-Pick another model with `--model` on both `serve` and `run`. Any MLX chat model with tool calling works.
+Pick another model with `--model` on both `serve` and `run`. Any model Splash supports with tool calling works.
 
 ## How it works
 

@@ -1,14 +1,13 @@
 [project]
 name = "freefall"
 version = "0.1.0"
-description = "A fully on-device take on Skydive. drive your Mac from typed commands via the accessibility tree and MLX."
+description = "A fully on-device take on Skydive. Drive your Mac from typed commands via the accessibility tree and a local model."
 readme = "README.md"
 authors = [
     { name = "Claude", email = "noreply@anthropic.com" }
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "mlx-lm>=0.32.2 ; sys_platform == 'darwin'",
     "pydantic-ai-slim[openai]>=2.81.0",
     "pyobjc-framework-applicationservices>=13.1 ; sys_platform == 'darwin'",
     "pyobjc-framework-quartz>=13.1 ; sys_platform == 'darwin'",
