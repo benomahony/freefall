@@ -1,0 +1,11 @@
+name: Swift
+on: [push, pull_request]
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - run: swift test
+      - run: ./scripts/build-app.sh
+      - run: codesign --verify --strict dist/Freefall.app
