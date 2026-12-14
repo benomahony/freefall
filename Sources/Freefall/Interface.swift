@@ -19,7 +19,8 @@ import FreefallCore
     private var task: Task<Void, Never>?
     private var voiceTask: Task<Void, Never>?
     private var instruction = ""
-    private var history: [Action] = []
+    private var conversation = Conversation()
+    private var proposedResult: InferenceResult?
     private var proposedFrame: Frame?
     private var proposedPID: pid_t?
     private var overlay: NSWindow?
@@ -36,14 +37,15 @@ import FreefallCore
     }
     private func endVoice() { voiceTask?.cancel(); voiceTask = nil; speech.stop(); listening = false; if status == "Listening" { status = "Ready" } }
     func stop() {
-        task?.cancel(); task = nil; _ = gate.reset(); pending = nil; proposedFrame = nil; proposedPID = nil
+        task?.cancel(); task = nil; _ = gate.reset(); pending = nil; proposedFrame = nil; proposedPID = nil; proposedResult = nil
         endVoice(); running = false; status = "Ready"; clearOverlay()
     }
-    func hide() { stop(); reply = ""; Task { await capture.stop() } }
+    func hide() { stop(); reply = ""; conversation.clear(); Task { await capture.stop() } }
+    func newConversation() { stop(); conversation.clear(); reply = ""; draft = "" }
     func submit() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        stop(); draft = ""; reply = ""; latency = nil; history = []; instruction = text
+        stop(); draft = ""; reply = ""; latency = nil; instruction = text
         advance(gate.generation)
     }
     private func advance(_ token: UInt64) {
@@ -62,7 +64,8 @@ import FreefallCore
                 let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
                 let start = ProcessInfo.processInfo.systemUptime
                 status = "Thinking…"
-                let action = try await inference.next(Turn(instruction: instruction, jpeg: frame.jpeg, previousActions: history))
+                let result = try await inference.next(Turn(instruction: instruction, jpeg: frame.jpeg, exchanges: conversation.exchanges))
+                let action = result.action
                 try Task.checkCancellation()
                 guard gate.accepts(token) else { return }
                 latency = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
@@ -71,12 +74,13 @@ import FreefallCore
                 if action.mutatesDesktop {
                     guard let pid, pid != ProcessInfo.processInfo.processIdentifier else { throw FreefallError.changedApp }
                     guard pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else { throw FreefallError.changedApp }
-                    proposedFrame = frame; proposedPID = pid; pending = action
+                    proposedFrame = frame; proposedPID = pid; proposedResult = result; pending = action
                     if action.hasTarget { try showOverlay(action, frame: frame) }
                     status = "Review action"
                 } else {
                     if action.hasTarget { try showOverlay(action, frame: frame) }
                     reply = action.text.isEmpty ? (action.kind == .done ? "Done" : "") : action.text
+                    conversation.append(Exchange(instruction: instruction, jpeg: frame.jpeg, result: result, outcome: "Guidance or reply displayed."))
                     status = action.kind == .done ? "Finished" : "Ready"
                 }
             } catch is CancellationError { } catch {
@@ -86,8 +90,8 @@ import FreefallCore
         }
     }
     func approve() {
-        guard let action = pending, let frame = proposedFrame, let pid = proposedPID else { return }
-        pending = nil; proposedFrame = nil; proposedPID = nil; clearOverlay()
+        guard let action = pending, let frame = proposedFrame, let pid = proposedPID, let result = proposedResult else { return }
+        pending = nil; proposedFrame = nil; proposedPID = nil; proposedResult = nil; clearOverlay()
         do {
             guard ProcessInfo.processInfo.systemUptime - frame.time < 30 else { throw FreefallError.staleFrame }
             guard pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else { throw FreefallError.changedApp }
@@ -99,7 +103,7 @@ import FreefallCore
                 guard !panel.frame.contains(appKitPoint) else { throw FreefallError.invalidAction }
             }
             try Desktop.perform(action, in: frame)
-            history.append(action)
+            conversation.append(Exchange(instruction: instruction, jpeg: frame.jpeg, result: result, outcome: "User approved and OS events dispatched; verify the visible result."))
             status = "Checking result…"; running = true
             let token = gate.generation
             task = Task {
@@ -224,6 +228,7 @@ final class FloatingPanel: NSPanel {
         item.button?.image = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "Freefall")
         let menu = NSMenu()
         menu.addItem(withTitle: "Show / Hide Freefall", action: #selector(toggle), keyEquivalent: "")
+        menu.addItem(withTitle: "New conversation", action: #selector(newConversation), keyEquivalent: "")
         menu.addItem(withTitle: "Enable computer control", action: #selector(accessibility), keyEquivalent: "")
         menu.addItem(withTitle: "Quit Freefall", action: #selector(quit), keyEquivalent: "q")
         menu.items.forEach { $0.target = self }; item.menu = menu; statusItem = item
@@ -240,6 +245,7 @@ final class FloatingPanel: NSPanel {
         }
         return false
     }
+    @objc private func newConversation() { model.newConversation() }
     @objc private func accessibility() { _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
     @objc private func quit() { model.hide(); NSApp.terminate(nil) }
     @objc private func toggle() { if panel?.isVisible == true { hide() } else { show() } }

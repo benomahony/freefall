@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Testing
 @testable import FreefallCore
 
@@ -44,4 +47,28 @@ func envelope(_ content: String, reason: String = "stop") throws -> Data {
     #expect(json["reasoning_effort"] as? String == "none")
     #expect(json["stream"] as? Bool == false)
     #expect(String(decoding: try #require(request.httpBody), as: UTF8.self).contains("AQID"))
+}
+
+@Test func exactPrefixAndBoundedHistory() throws {
+    let raw = "{\"kind\":\"point\",\"x\":400,\"y\":200,\"text\":\"Settings\",\"amount\":0}"
+    let result = try Splash.decodeResult(envelope(raw))
+    let exchange = Exchange(instruction: "show settings", jpeg: Data([1, 2, 3]), result: result, outcome: "Guidance displayed.")
+    var conversation = Conversation(capacity: 2, byteLimit: 6)
+    conversation.append(exchange)
+    let first = try Splash().request(Turn(instruction: exchange.instruction, jpeg: exchange.jpeg))
+    let second = try Splash().request(Turn(instruction: "click it", jpeg: Data([4, 5, 6]), exchanges: conversation.exchanges))
+    func messages(_ request: URLRequest) throws -> [[String: Any]] {
+        let json = try #require(try JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? [String: Any])
+        return try #require(json["messages"] as? [[String: Any]])
+    }
+    let before = try messages(first)
+    let after = try messages(second)
+    #expect(after.count == 4)
+    #expect(NSDictionary(dictionary: after[0]) == NSDictionary(dictionary: before[0]))
+    #expect(NSDictionary(dictionary: after[1]) == NSDictionary(dictionary: before[1]))
+    #expect(after[2]["content"] as? String == raw)
+    conversation.append(exchange); conversation.append(exchange)
+    #expect(conversation.exchanges.count == 2)
+    conversation.clear()
+    #expect(conversation.exchanges.isEmpty)
 }
