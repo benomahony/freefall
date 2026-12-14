@@ -41,7 +41,7 @@ The build script creates and ad-hoc signs a real app bundle so macOS can associa
 
 ## Verification
 
-Swift 6.2.1 on Linux: five original Swift Testing tests passed, covering action validation, coordinate bounds, cancellation/step limit, structured response decoding, and request construction. The macOS-only code cannot be type-checked or run on Linux. The provided GitHub Actions workflow runs the full build on macOS when pushed to a repository; it has not been executed here. The core and tests use Swift 6 language mode; the AppKit adapter uses Swift 5 language compatibility with the Swift 6 compiler pending macOS concurrency validation.
+Swift 6.2.1 on Linux: eight Swift Testing tests pass, covering action validation, coordinate bounds, cancellation/step limit, structured response decoding, and request construction. The macOS-only code cannot be type-checked or run on Linux. The provided GitHub Actions workflow runs the full build on macOS when pushed to a repository; it has not been executed here. The core and tests use Swift 6 language mode; the AppKit adapter uses Swift 5 language compatibility with the Swift 6 compiler pending macOS concurrency validation.
 
 Not implemented: genuine streaming multimodal inference, speculative inference on partial speech, speech output, cursor animation/interpolation, drag and keyboard shortcut actions, multi-display targeting, adjustable action speed, or pixel-perfect visual matching. No live Splash or macOS integration test has been performed.
 

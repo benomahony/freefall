@@ -58,7 +58,8 @@ func envelope(_ content: String, reason: String = "stop") throws -> Data {
     let first = try Splash().request(Turn(instruction: exchange.instruction, jpeg: exchange.jpeg))
     let second = try Splash().request(Turn(instruction: "click it", jpeg: Data([4, 5, 6]), exchanges: conversation.exchanges))
     func messages(_ request: URLRequest) throws -> [[String: Any]] {
-        let json = try #require(try JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? [String: Any])
+        let body = try #require(request.httpBody)
+        let json = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
         return try #require(json["messages"] as? [[String: Any]])
     }
     let before = try messages(first)
@@ -95,12 +96,15 @@ func envelope(_ content: String, reason: String = "stop") throws -> Data {
 
 @Test func revisedSpeechInvalidatesSpeculation() {
     var voice = VoiceRevision()
-    #expect(voice.update(" open settings "))
+    let first = voice.update(" open settings ")
+    #expect(first)
     let old = voice.revision
     #expect(voice.accepts(old))
-    #expect(!voice.update("open settings"))
+    let unchanged = voice.update("open settings")
+    #expect(!unchanged)
     #expect(voice.accepts(old))
-    #expect(voice.update("open settings, actually open Notes"))
+    let revised = voice.update("open settings, actually open Notes")
+    #expect(revised)
     #expect(!voice.accepts(old))
     let current = voice.revision
     #expect(voice.accepts(current))
