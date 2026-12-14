@@ -11,7 +11,7 @@ import Foundation
     private var tapInstalled = false
     private var generation = UUID()
 
-    func start(onText: @escaping (String) -> Void, onError: @escaping (String) -> Void) async throws {
+    func start(onText: @escaping (String, Bool) -> Void, onError: @escaping (String) -> Void) async throws {
         stop()
         let token = generation
         let permission = await withCheckedContinuation { continuation in
@@ -35,7 +35,7 @@ import Foundation
         task = recognizer.recognitionTask(with: next) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard self?.generation == token else { return }
-                if let result { onText(result.bestTranscription.formattedString) }
+                if let result { onText(result.bestTranscription.formattedString, result.isFinal) }
                 if let error { self?.stop(); onError(error.localizedDescription) }
             }
         }

@@ -92,3 +92,19 @@ func envelope(_ content: String, reason: String = "stop") throws -> Data {
     #expect(ActionSpeed.fast.cursorDelay == .zero)
     #expect(throws: FreefallError.invalidAction) { try CursorPath(from: start, to: end, steps: 0) }
 }
+
+@Test func revisedSpeechInvalidatesSpeculation() {
+    var voice = VoiceRevision()
+    #expect(voice.update(" open settings "))
+    let old = voice.revision
+    #expect(voice.accepts(old))
+    #expect(!voice.update("open settings"))
+    #expect(voice.accepts(old))
+    #expect(voice.update("open settings, actually open Notes"))
+    #expect(!voice.accepts(old))
+    let current = voice.revision
+    #expect(voice.accepts(current))
+    voice.reset()
+    #expect(!voice.accepts(current))
+    #expect(voice.text.isEmpty)
+}

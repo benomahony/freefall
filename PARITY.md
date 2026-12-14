@@ -10,7 +10,7 @@ Source: [OpenAI announcement](https://openai.com/index/meet-skydive/) and [macOS
 | Point/circle/text guidance | Implemented; native verification pending |
 | Click/type/scroll with review | Implemented; native verification pending |
 | Stop and double Escape | Implemented; native verification pending |
-| On-device partial speech, early inference | Partial: explicit submission |
+| On-device partial speech, early inference | Implemented debounced speculative inference, final promotion and revision cancellation; native verification pending |
 | Human takeover while executing | Implemented cancellation; native verification pending; automatic resume missing |
 | Configurable shortcuts, custom instructions, action speed | Implemented; three shortcut presets; native verification pending |
 | Rich drawings, notes, dismiss individual overlays, style customization | Partial: rectangle/note/clear and four annotation palettes |

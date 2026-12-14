@@ -31,6 +31,10 @@ import FreefallCore
     private var gate = SessionGate()
     private var task: Task<Void, Never>?
     private var voiceTask: Task<Void, Never>?
+    private var voiceDebounce: Task<Void, Never>?
+    private var voiceRevision = VoiceRevision()
+    private var previewText: String?
+    private var previewExchange: Exchange?
     private var instruction = ""
     private var conversation = Conversation()
     private var proposedResult: InferenceResult?
@@ -39,25 +43,69 @@ import FreefallCore
     private var overlay: NSWindow?
 
     func toggleVoice() {
-        if listening { endVoice(); return }
+        if listening {
+            if previewText != nil { invalidateWork() }
+            endVoice(); status = "Ready"; return
+        }
         stop()
         listening = true; draft = ""; status = "Listening"
         voiceTask = Task {
-            do { try await speech.start(onText: { [weak self] text in self?.draft = text }, onError: { [weak self] error in
-                self?.listening = false; self?.status = error
-            }) } catch is CancellationError {} catch { listening = false; status = error.localizedDescription }
+            do { try await speech.start(onText: { [weak self] text, final in self?.receiveSpeech(text, final: final) }, onError: { [weak self] error in
+                self?.stop(); self?.status = error
+            }) } catch is CancellationError {} catch { stop(); status = error.localizedDescription }
         }
     }
-    private func endVoice() { voiceTask?.cancel(); voiceTask = nil; speech.stop(); listening = false; if status == "Listening" { status = "Ready" } }
+    private func receiveSpeech(_ text: String, final: Bool) {
+        guard listening else { return }
+        if voiceRevision.update(text) {
+            draft = voiceRevision.text
+            voiceDebounce?.cancel()
+            invalidateWork()
+            status = "Listening"
+            let token = voiceRevision.revision
+            let instruction = voiceRevision.text
+            voiceDebounce = Task {
+                do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+                guard listening, voiceRevision.accepts(token), draft.trimmingCharacters(in: .whitespacesAndNewlines) == instruction else { return }
+                previewText = instruction
+                self.instruction = instruction
+                reply = ""; latency = nil
+                advance(gate.generation)
+            }
+        }
+        if final {
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { stop() }
+            else { submit() }
+        }
+    }
+    private func endVoice() {
+        voiceDebounce?.cancel(); voiceDebounce = nil; voiceRevision.reset()
+        voiceTask?.cancel(); voiceTask = nil; speech.stop(); listening = false
+        if status == "Listening" { status = "Ready" }
+    }
+    private func invalidateWork() {
+        task?.cancel(); task = nil; _ = gate.reset()
+        pending = nil; proposedFrame = nil; proposedPID = nil; proposedResult = nil
+        previewText = nil; previewExchange = nil
+        running = false; executing = false; clearOverlay()
+    }
     func stop() {
-        task?.cancel(); task = nil; _ = gate.reset(); pending = nil; proposedFrame = nil; proposedPID = nil; proposedResult = nil
-        endVoice(); running = false; executing = false; status = "Ready"; clearOverlay()
+        invalidateWork(); endVoice(); status = "Ready"
     }
     func hide() { stop(); reply = ""; conversation.clear(); Task { await capture.stop() } }
     func newConversation() { stop(); conversation.clear(); reply = ""; draft = "" }
     func submit() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if previewText == text {
+            // Promote an exact speculative result, or allow its in-flight request to finish.
+            // Newer speech has already invalidated the previous generation.
+            previewText = nil
+            if let exchange = previewExchange { conversation.append(exchange) }
+            previewExchange = nil
+            endVoice(); draft = ""
+            return
+        }
         stop(); draft = ""; reply = ""; latency = nil; instruction = text
         advance(gate.generation)
     }
@@ -94,16 +142,22 @@ import FreefallCore
                     if action.kind == .clear { clearOverlay() }
                     if action.hasTarget { try showOverlay(action, frame: frame) }
                     reply = action.text.isEmpty ? (action.kind == .done ? "Done" : "") : action.text
-                    conversation.append(Exchange(instruction: instruction, jpeg: frame.jpeg, result: result, outcome: "Guidance or reply displayed."))
-                    status = action.kind == .done ? "Finished" : "Ready"
+                    let exchange = Exchange(instruction: instruction, jpeg: frame.jpeg, result: result, outcome: "Guidance or reply displayed.")
+                    if previewText != nil { previewExchange = exchange }
+                    else { conversation.append(exchange) }
+                    status = listening ? "Listening · Preview" : (action.kind == .done ? "Finished" : "Ready")
                 }
             } catch is CancellationError { } catch {
                 guard gate.accepts(token) else { return }
-                running = false; pending = nil; clearOverlay(); status = error.localizedDescription
+                running = false; pending = nil; previewText = nil; previewExchange = nil; clearOverlay(); status = error.localizedDescription
             }
         }
     }
     func approve() {
+        // Approval also commits the spoken instruction. A changed draft must be inferred anew.
+        if previewText != nil {
+            submit()
+        }
         guard let action = pending, let frame = proposedFrame, let pid = proposedPID, let result = proposedResult else { return }
         pending = nil; proposedFrame = nil; proposedPID = nil; proposedResult = nil; clearOverlay()
         do {

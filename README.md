@@ -50,3 +50,7 @@ References: [Skydive](https://openai.com/index/meet-skydive/), [Skydive controls
 ## Settings and takeover
 
 The gear button exposes three action speeds, annotation colors, three global shortcut choices and persistent custom instructions. Settings are saved in UserDefaults; conversation and images are not. The animated system cursor and literal typing are cancellable between events. Global human keyboard/mouse input interrupts execution (subject to macOS event-monitor permissions); Freefall does not automatically resume. All mutations still require approval. The navigation-key allowlist excludes arbitrary shortcuts and Return. Rectangle and note annotations and model-requested clear are supported; only one annotation exists at a time.
+
+## Early voice inference
+
+Speech updates start speculative inference after 450 ms without a transcript revision. A newer revision cancels the old request and invalidates its pending action. Guidance may appear before the utterance is final; desktop mutations remain pending until approved. Explicit submission or a final speech recognition result promotes an exact matching preview instead of rerunning it. Muting cancels speculative work. This approximates conversational responsiveness using discrete transcript revisions, not direct model audio tokens. macOS speech endpointing and Splash latency remain to be measured.
