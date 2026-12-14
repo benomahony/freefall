@@ -46,3 +46,7 @@ Swift 6.2.1 on Linux: five original Swift Testing tests passed, covering action 
 Not implemented: genuine streaming multimodal inference, speculative inference on partial speech, speech output, cursor animation/interpolation, drag and keyboard shortcut actions, multi-display targeting, adjustable action speed, or pixel-perfect visual matching. No live Splash or macOS integration test has been performed.
 
 References: [Skydive](https://openai.com/index/meet-skydive/), [Skydive controls](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac), [Splash](https://github.com/incoai/splash), [Splash API](https://github.com/incoai/splash/blob/main/docs/api.md).
+
+## Settings and takeover
+
+The gear button exposes three action speeds, annotation colors, three global shortcut choices and persistent custom instructions. Settings are saved in UserDefaults; conversation and images are not. The animated system cursor and literal typing are cancellable between events. Global human keyboard/mouse input interrupts execution (subject to macOS event-monitor permissions); Freefall does not automatically resume. All mutations still require approval. The navigation-key allowlist excludes arbitrary shortcuts and Return. Rectangle and note annotations and model-requested clear are supported; only one annotation exists at a time.

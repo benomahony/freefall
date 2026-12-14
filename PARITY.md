@@ -11,10 +11,10 @@ Source: [OpenAI announcement](https://openai.com/index/meet-skydive/) and [macOS
 | Click/type/scroll with review | Implemented; native verification pending |
 | Stop and double Escape | Implemented; native verification pending |
 | On-device partial speech, early inference | Partial: explicit submission |
-| Human takeover while executing | Missing |
-| Configurable shortcuts, custom instructions, action speed | Missing |
-| Rich drawings, notes, dismiss individual overlays, style customization | Missing |
-| Drag, keyboard navigation, multi-display, accessibility grounding | Missing |
+| Human takeover while executing | Implemented cancellation; native verification pending; automatic resume missing |
+| Configurable shortcuts, custom instructions, action speed | Implemented; three shortcut presets; native verification pending |
+| Rich drawings, notes, dismiss individual overlays, style customization | Partial: rectangle/note/clear and four annotation palettes |
+| Drag, keyboard navigation, multi-display, accessibility grounding | Partial: navigation key allowlist |
 | Risk-based execution with independent safety checks | Missing |
 | Continuous model-native audio/video tokens | Blocked by documented Splash request API; approximate with discrete frames and ASR |
 | Reaction latency and task success comparable to Skydive | Unmeasured |

@@ -72,3 +72,23 @@ func envelope(_ content: String, reason: String = "stop") throws -> Data {
     conversation.clear()
     #expect(conversation.exchanges.isEmpty)
 }
+
+@Test func navigationAndCursorPacing() throws {
+    #expect(Action(kind: .key, text: "tab").valid)
+    #expect(Action(kind: .key, text: "tab").mutatesDesktop)
+    #expect(!Action(kind: .key, text: "command-q").valid)
+    #expect(!Action(kind: .note).valid)
+    #expect(Action(kind: .rectangle, x: 50, y: 60).hasTarget)
+    #expect(!Action(kind: .clear).mutatesDesktop)
+    let start = CursorPath.Point(x: 10, y: 20)
+    let end = CursorPath.Point(x: 100, y: 200)
+    for speed in ActionSpeed.allCases {
+        let path = try CursorPath(from: start, to: end, steps: speed.cursorSteps)
+        #expect(path.points.count == speed.cursorSteps)
+        #expect(path.points.last == end)
+        #expect(path.points.allSatisfy { (10...100).contains($0.x) && (20...200).contains($0.y) })
+    }
+    #expect(ActionSpeed.deliberate.cursorSteps > ActionSpeed.balanced.cursorSteps)
+    #expect(ActionSpeed.fast.cursorDelay == .zero)
+    #expect(throws: FreefallError.invalidAction) { try CursorPath(from: start, to: end, steps: 0) }
+}

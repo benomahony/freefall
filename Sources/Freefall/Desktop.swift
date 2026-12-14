@@ -77,7 +77,17 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         let p = try NormalizedPoint(action: action, width: frame.bounds.width, height: frame.bounds.height)
         return CGPoint(x: frame.bounds.minX + p.x, y: frame.bounds.minY + p.y)
     }
-    static func perform(_ action: Action, in frame: Frame) throws {
+    static let syntheticMarker: Int64 = 0x46524545
+    static func perform(_ action: Action, in frame: Frame, speed: ActionSpeed, validate: () throws -> Void) async throws {
+        func check() throws {
+            try Task.checkCancellation()
+            try validate()
+        }
+        func post(_ event: CGEvent) {
+            event.setIntegerValueField(.eventSourceUserData, value: syntheticMarker)
+            event.post(tap: .cghidEventTap)
+        }
+        try check()
         guard action.valid, action.mutatesDesktop else { throw FreefallError.invalidAction }
         guard AXIsProcessTrusted() else { throw FreefallError.permission }
         guard frame.display == CGMainDisplayID(), frame.bounds == CGDisplayBounds(frame.display) else { throw FreefallError.changedScreen }
@@ -88,11 +98,22 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
             guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left),
                   let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left),
                   let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left) else { throw FreefallError.permission }
-            for event in [move, down, up] { event.post(tap: .cghidEventTap) }
+            guard let start = CGEvent(source: source)?.location else { throw FreefallError.permission }
+            let path = try CursorPath(from: .init(x: start.x, y: start.y), to: .init(x: p.x, y: p.y), steps: speed.cursorSteps)
+            for step in path.points {
+                try check()
+                move.location = CGPoint(x: step.x, y: step.y)
+                post(move)
+                if speed.cursorDelay != .zero { try await Task.sleep(for: speed.cursorDelay) }
+            }
+            try check()
+            // No suspension between mouse down and up.
+            post(down); post(up)
         case .type:
             // Never use clipboard or shell. Reject control characters, including Return.
             guard !action.text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw FreefallError.invalidAction }
             for character in action.text {
+                try check()
                 let units = Array(String(character).utf16)
                 guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                       let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { throw FreefallError.permission }
@@ -100,12 +121,34 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
                     down.keyboardSetUnicodeString(stringLength: ptr.count, unicodeString: ptr.baseAddress)
                     up.keyboardSetUnicodeString(stringLength: ptr.count, unicodeString: ptr.baseAddress)
                 }
-                down.post(tap: .cghidEventTap); up.post(tap: .cghidEventTap)
+                post(down); post(up)
+                if speed.characterDelay != .zero { try await Task.sleep(for: speed.characterDelay) }
             }
         case .scroll:
             let p = try point(action, in: frame)
             guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1, wheel1: Int32(action.amount), wheel2: 0, wheel3: 0) else { throw FreefallError.permission }
-            event.location = p; event.post(tap: .cghidEventTap)
+            try check()
+            event.location = p; post(event)
+        case .key:
+            guard let key = NavigationKey(rawValue: action.text) else { throw FreefallError.invalidAction }
+            let code: CGKeyCode
+            switch key {
+            case .tab, .shiftTab: code = 48
+            case .escape: code = 53
+            case .up: code = 126
+            case .down: code = 125
+            case .left: code = 123
+            case .right: code = 124
+            case .home: code = 115
+            case .end: code = 119
+            case .pageUp: code = 116
+            case .pageDown: code = 121
+            }
+            guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { throw FreefallError.permission }
+            if key == .shiftTab { down.flags = .maskShift; up.flags = .maskShift }
+            try check()
+            post(down); post(up)
         default: throw FreefallError.invalidAction
         }
     }

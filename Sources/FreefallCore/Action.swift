@@ -1,7 +1,7 @@
 import Foundation
 
 public enum ActionKind: String, Codable, Sendable, CaseIterable {
-    case reply, point, circle, click, type, scroll, done
+    case reply, point, circle, rectangle, note, clear, click, type, scroll, key, done
 }
 
 public struct Action: Codable, Sendable, Equatable {
@@ -15,12 +15,13 @@ public struct Action: Codable, Sendable, Equatable {
         self.kind = kind; self.x = x; self.y = y; self.text = text; self.amount = amount
     }
 
-    public var mutatesDesktop: Bool { [.click, .type, .scroll].contains(kind) }
-    public var hasTarget: Bool { [.point, .circle, .click, .scroll].contains(kind) }
+    public var mutatesDesktop: Bool { [.click, .type, .scroll, .key].contains(kind) }
+    public var hasTarget: Bool { [.point, .circle, .rectangle, .note, .click, .scroll].contains(kind) }
     public var valid: Bool {
         guard (0...1000).contains(x), (0...1000).contains(y), text.utf16.count <= 2000,
               (-12...12).contains(amount) else { return false }
-        if kind == .type || kind == .reply { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if kind == .key { return NavigationKey(rawValue: text) != nil }
+        if kind == .type || kind == .reply || kind == .note { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         if kind == .scroll { return amount != 0 }
         return true
     }

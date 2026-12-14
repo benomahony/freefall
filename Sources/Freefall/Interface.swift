@@ -12,6 +12,19 @@ import FreefallCore
     @Published var running = false
     @Published var pending: Action?
     @Published var latency: Int?
+    @Published var speed = ActionSpeed(rawValue: UserDefaults.standard.string(forKey: "actionSpeed") ?? "") ?? .balanced {
+        didSet { UserDefaults.standard.set(speed.rawValue, forKey: "actionSpeed") }
+    }
+    @Published var palette = OverlayPalette(rawValue: UserDefaults.standard.string(forKey: "palette") ?? "") ?? .blue {
+        didSet { UserDefaults.standard.set(palette.rawValue, forKey: "palette") }
+    }
+    @Published var shortcut = OpeningShortcut(rawValue: UserDefaults.standard.string(forKey: "shortcut") ?? "") ?? .controlSpace {
+        didSet { UserDefaults.standard.set(shortcut.rawValue, forKey: "shortcut") }
+    }
+    @Published var customInstructions = UserDefaults.standard.string(forKey: "customInstructions") ?? "" {
+        didSet { UserDefaults.standard.set(customInstructions, forKey: "customInstructions") }
+    }
+    private(set) var executing = false
     let capture = Capture()
     private let speech = LocalSpeech()
     private let inference: any Inference = Splash()
@@ -38,7 +51,7 @@ import FreefallCore
     private func endVoice() { voiceTask?.cancel(); voiceTask = nil; speech.stop(); listening = false; if status == "Listening" { status = "Ready" } }
     func stop() {
         task?.cancel(); task = nil; _ = gate.reset(); pending = nil; proposedFrame = nil; proposedPID = nil; proposedResult = nil
-        endVoice(); running = false; status = "Ready"; clearOverlay()
+        endVoice(); running = false; executing = false; status = "Ready"; clearOverlay()
     }
     func hide() { stop(); reply = ""; conversation.clear(); Task { await capture.stop() } }
     func newConversation() { stop(); conversation.clear(); reply = ""; draft = "" }
@@ -64,7 +77,7 @@ import FreefallCore
                 let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
                 let start = ProcessInfo.processInfo.systemUptime
                 status = "Thinking…"
-                let result = try await inference.next(Turn(instruction: instruction, jpeg: frame.jpeg, exchanges: conversation.exchanges))
+                let result = try await inference.next(Turn(instruction: instruction, jpeg: frame.jpeg, exchanges: conversation.exchanges, customInstructions: String(customInstructions.prefix(2000))))
                 let action = result.action
                 try Task.checkCancellation()
                 guard gate.accepts(token) else { return }
@@ -78,6 +91,7 @@ import FreefallCore
                     if action.hasTarget { try showOverlay(action, frame: frame) }
                     status = "Review action"
                 } else {
+                    if action.kind == .clear { clearOverlay() }
                     if action.hasTarget { try showOverlay(action, frame: frame) }
                     reply = action.text.isEmpty ? (action.kind == .done ? "Done" : "") : action.text
                     conversation.append(Exchange(instruction: instruction, jpeg: frame.jpeg, result: result, outcome: "Guidance or reply displayed."))
@@ -96,21 +110,43 @@ import FreefallCore
             guard ProcessInfo.processInfo.systemUptime - frame.time < 30 else { throw FreefallError.staleFrame }
             guard pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else { throw FreefallError.changedApp }
             // Exact frame comparison is conservative: even benign changes require a retry.
-            guard let current = capture.latest(), current.jpeg == frame.jpeg else { throw FreefallError.changedScreen }
+            guard let current = capture.latest(), ProcessInfo.processInfo.systemUptime - current.time < 5, current.jpeg == frame.jpeg else { throw FreefallError.changedScreen }
             if action.hasTarget, let panel = NSApp.windows.first(where: { $0.identifier?.rawValue == "freefall.control" }) {
                 let p = try Desktop.point(action, in: frame)
                 let appKitPoint = CGPoint(x: p.x, y: frame.bounds.height - p.y)
                 guard !panel.frame.contains(appKitPoint) else { throw FreefallError.invalidAction }
             }
-            try Desktop.perform(action, in: frame)
-            conversation.append(Exchange(instruction: instruction, jpeg: frame.jpeg, result: result, outcome: "User approved and OS events dispatched; verify the visible result."))
-            status = "Checking result…"; running = true
             let token = gate.generation
+            let selectedSpeed = speed
+            running = true; executing = true; status = "Executing…"
             task = Task {
-                do { try await Task.sleep(for: .milliseconds(500)); guard gate.accepts(token) else { return }; advance(token) }
-                catch { }
+                do {
+                    try await Desktop.perform(action, in: frame, speed: selectedSpeed) {
+                        guard self.gate.accepts(token), self.executing else { throw CancellationError() }
+                        guard pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else { throw FreefallError.changedApp }
+                        guard frame.display == CGMainDisplayID(), frame.bounds == CGDisplayBounds(frame.display) else { throw FreefallError.changedScreen }
+                    }
+                    guard gate.accepts(token) else { return }
+                    executing = false
+                    conversation.append(Exchange(instruction: instruction, jpeg: frame.jpeg, result: result, outcome: "User approved and OS events dispatched; verify the visible result."))
+                    status = "Checking result…"
+                    try await Task.sleep(for: .milliseconds(500))
+                    guard gate.accepts(token) else { return }
+                    advance(token)
+                } catch {
+                    guard gate.accepts(token) else { return }
+                    executing = false; running = false
+                    status = error.localizedDescription
+                }
             }
         } catch { status = error.localizedDescription; running = false }
+    }
+    func humanInput(_ event: NSEvent) {
+        if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Desktop.syntheticMarker { return }
+        let movement = event.type == .mouseMoved || event.type == .leftMouseDragged || event.type == .rightMouseDragged || event.type == .otherMouseDragged
+        guard executing || (!movement && (running || pending != nil)) else { return }
+        stop()
+        status = "User took control. Review the desktop before continuing."
     }
     func clearOverlay() { overlay?.orderOut(nil); overlay = nil }
     private func showOverlay(_ action: Action, frame: Frame) throws {
@@ -122,7 +158,7 @@ import FreefallCore
         window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = false
         window.level = .floating; window.ignoresMouseEvents = true
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        window.contentView = NSHostingView(rootView: Marker(action: action, target: CGPoint(x: p.x, y: p.y)))
+        window.contentView = NSHostingView(rootView: Marker(action: action, target: CGPoint(x: p.x, y: p.y), palette: palette))
         window.orderFrontRegardless(); overlay = window
     }
 }
@@ -131,14 +167,26 @@ struct Marker: View {
     let action: Action
     let target: CGPoint
     @State private var pulse = false
-    private let accent = Color(red: 0.40, green: 0.73, blue: 1)
+    let palette: OverlayPalette
+    private var accent: Color {
+        switch palette {
+        case .blue: Color(red: 0.40, green: 0.73, blue: 1)
+        case .green: .mint
+        case .amber: .orange
+        case .purple: .purple
+        }
+    }
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 Circle().stroke(accent.opacity(0.35), lineWidth: 2).frame(width: 64, height: 64)
                     .scaleEffect(pulse ? 1.2 : 0.85).opacity(pulse ? 0.2 : 0.9).position(target)
-                Circle().stroke(accent, lineWidth: 2.5).frame(width: action.kind == .circle ? 54 : 30, height: action.kind == .circle ? 54 : 30).position(target)
-                if action.kind != .circle {
+                if action.kind == .rectangle {
+                    RoundedRectangle(cornerRadius: 5).stroke(accent, lineWidth: 2.5).frame(width: 120, height: 64).position(target)
+                } else if action.kind != .note {
+                    Circle().stroke(accent, lineWidth: 2.5).frame(width: action.kind == .circle ? 54 : 30, height: action.kind == .circle ? 54 : 30).position(target)
+                }
+                if action.kind == .point || action.kind == .click {
                     Image(systemName: "cursorarrow.rays").font(.system(size: 20, weight: .semibold)).foregroundStyle(accent)
                         .shadow(color: .black.opacity(0.65), radius: 2).position(x: target.x + 17, y: target.y + 19)
                 }
@@ -157,6 +205,7 @@ struct ControlView: View {
     @ObservedObject var model: Controller
     let close: () -> Void
     @FocusState private var focused: Bool
+    @State private var showingSettings = false
     private let ink = Color.white.opacity(0.94)
     private let accent = Color(red: 0.48, green: 0.75, blue: 1)
     var body: some View {
@@ -172,6 +221,7 @@ struct ControlView: View {
                 Text("LOCAL").font(.system(size: 9, weight: .semibold, design: .monospaced)).foregroundStyle(.white.opacity(0.48))
                 Spacer()
                 if let latency = model.latency { Text("\(latency) ms").font(.system(size: 10, design: .monospaced)).foregroundStyle(.white.opacity(0.45)) }
+                Button { showingSettings.toggle() } label: { Image(systemName: "gearshape").font(.system(size: 13)) }.buttonStyle(.plain).foregroundStyle(.white.opacity(0.55)).help("Settings")
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)) }.buttonStyle(.plain).foregroundStyle(.white.opacity(0.55)).help("Hide Freefall")
             }
             HStack(spacing: 8) {
@@ -183,6 +233,22 @@ struct ControlView: View {
                     Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)).foregroundStyle(.black).frame(width: 28, height: 28).background(accent, in: Circle())
                 }.buttonStyle(.plain).disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding(8).background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 15))
+            if showingSettings {
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker("Action speed", selection: $model.speed) {
+                        ForEach(ActionSpeed.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                    }.pickerStyle(.segmented)
+                    Picker("Annotation color", selection: $model.palette) {
+                        ForEach(OverlayPalette.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                    }
+                    Picker("Open Freefall", selection: $model.shortcut) {
+                        ForEach(OpeningShortcut.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    TextField("Custom instructions (e.g. prefer Apple Mail)", text: $model.customInstructions, axis: .vertical)
+                        .textFieldStyle(.roundedBorder).lineLimit(2...4)
+                    Button("New conversation") { model.newConversation() }
+                }.font(.system(size: 12)).foregroundStyle(ink)
+            }
             if let action = model.pending {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(action.kind == .type ? "Type: \(action.text)" : "\(action.kind.rawValue.capitalized) · \(action.text) [\(action.x), \(action.y)]" + (action.kind == .scroll ? " · \(action.amount) lines" : ""))
@@ -233,12 +299,25 @@ final class FloatingPanel: NSPanel {
         menu.addItem(withTitle: "Quit Freefall", action: #selector(quit), keyEquivalent: "q")
         menu.items.forEach { $0.target = self }; item.menu = menu; statusItem = item
         local = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in self?.handle(event) == true ? nil : event }
-        global = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in DispatchQueue.main.async { _ = self?.handle(event) } }
+        global = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]) { [weak self] event in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Desktop.syntheticMarker { return }
+                if event.type == .keyDown && self.handle(event) { return }
+                self.model.humanInput(event)
+            }
+        }
         show()
     }
     private func handle(_ event: NSEvent) -> Bool {
         guard !event.isARepeat else { return false }
-        if event.keyCode == 49 && event.modifierFlags.intersection([.control, .option, .command, .shift]) == .control { toggle(); return true }
+        let modifiers: NSEvent.ModifierFlags
+        switch model.shortcut {
+        case .controlSpace: modifiers = .control
+        case .controlShiftSpace: modifiers = [.control, .shift]
+        case .controlOptionSpace: modifiers = [.control, .option]
+        }
+        if event.keyCode == 49 && event.modifierFlags.intersection([.control, .option, .command, .shift]) == modifiers { toggle(); return true }
         if event.keyCode == 53 {
             if event.timestamp - lastEscape < 1 { model.stop(); lastEscape = -10; return true }
             lastEscape = event.timestamp
